@@ -133,3 +133,10 @@ dmypy.json
 
 # old files
 archive/
+
+# Local system and editor files
+.DS_Store
+/.vscode/settings.json
+
+# Generated plots
+/examples/plots/
