@@ -11,7 +11,13 @@ If you have already completed the {ref}`Sec_SetupPython` and {ref}`Sec_SetupGit`
 (Sec_SetupPython)=
 ## Setup Python
 
-`iot` is written in the Python programming language. Download and install the free and most recent Anaconda distribution of Python and associated libraries from [Anaconda.com](https://www.anaconda.com/products/individual#Downloads).[^recent_python] You should do this even if you already have Python installed on your computer because the Anaconda distribution contains additional Python packages that are used by `iot` (many of which are not included in other Python installations). You can install the Anaconda distribution without having administrative privileges on your computer and the Anaconda distribution will not interfere with any Python installation that came as part of your computer's operating system.
+`iot` is written in the Python programming language. The project uses [uv](https://docs.astral.sh/uv/) to manage Python, the packages `iot` depends on, and the virtual environment they are installed in.[^recent_python] Install uv by following the [uv installation instructions](https://docs.astral.sh/uv/getting-started/installation/). On macOS or Linux, this is:
+
+```
+  $ curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+You do not need to install Python or Anaconda yourself: uv will download the version of Python that `iot` uses and it will not interfere with any Python installation already on your computer.
 
 
 (Sec_SetupGit)=
@@ -42,19 +48,26 @@ If you have already completed the {ref}`Sec_SetupPython` and {ref}`Sec_SetupGit`
       InverseOptimalTax$ git remote add upstream https://github.com/PSLmodels/InverseOptimalTax.git
     ```
 
-9. Create a conda environment with all of the necessary packages to
+9. Create a virtual environment with all of the necessary packages to
    execute the source code:
 
     ```
-      InverseOptimalTax$ conda env create
+      InverseOptimalTax$ uv sync
     ```
 
-10. The prior command will create a conda environment called `iot-dev`.
-    Activate this environment as follows:
+10. The prior command will download Python (if needed), create a virtual
+    environment in the directory `.venv`, and install into it `iot` and
+    the exact versions of its dependencies that are recorded in the file
+    `uv.lock`. You do not need to activate this environment. Instead,
+    put `uv run` in front of any command to run it in the environment,
+    for example:
 
     ```
-      InverseOptimalTax$ conda activate iot-dev
+      InverseOptimalTax$ uv run python examples/example.py
+      InverseOptimalTax$ uv run jupyter lab
     ```
+
+    See the `README.md` file for more on running the Jupyter notebooks.
 
 If you have made it this far, you've successfully made a remote copy (a
 fork) of the central `iot` repo. That remote repo is hosted on GitHub.com at [https://github.com/PSLmodels/InverseOptimalTax](https://github.com/PSLmodels/InverseOptimalTax). You have also created a local repo (a [clone](https://help.github.com/articles/github-glossary/#clone)) that lives
@@ -123,11 +136,11 @@ situations, in which case other contributors are here to help.
 3. As you make changes, frequently check that your changes do not
    introduce bugs or degrade the accuracy of the InverseOptimalTax. To do
    this, run the following command from the command line from inside
-   the InverseOptimalTax/iot directory:
+   the InverseOptimalTax directory:
     ```
-     InverseOptimalTax/iot$  pytest
+     InverseOptimalTax$  uv run pytest
     ```
-   Note that running this full suite of tests may take close to 24 hours (depending on your hardware).  To run the subset of tests that run on each pull request (and take about 40 minutes), use  `pytest -m "not local"`.  If the tests do not pass, try to fix the issue by using the information provided by the error message. If this isn't possible or doesn't work, the core maintainers are here to help via a [GitHub Issue](https://github.com/PSLmodels/InverseOptimalTax/issues).
+   If the tests do not pass, try to fix the issue by using the information provided by the error message. If this isn't possible or doesn't work, the core maintainers are here to help via a [GitHub Issue](https://github.com/PSLmodels/InverseOptimalTax/issues).
 
 4. Now you're ready to [commit](https://help.github.com/articles/github-glossary/#commit) your changes to your local repo using the code below. The first line of code tells `Git` to track a file. Use "git status" to find all the files you've edited, and "git add" each of the files that you'd like `Git` to track. As a rule, do not add large files. If you'd like to add a file that is larger than 25 MB, please contact the other contributors and ask how to proceed. The second line of code commits your changes to your local repo and allows you to create a commit message; this should be a short description of your changes.
 
@@ -168,14 +181,34 @@ This project uses [`black`](https://black.readthedocs.io/en/stable/) to format c
 
 To format your `*.py` files for this project, please run:
 ```
-black -l 79 filename.py
+uv run black -l 79 filename.py
 ```
 
 Or use a `black` extension with your text editor.
 
+### Managing dependencies
+
+The packages `iot` depends on are listed in `pyproject.toml` and the exact versions used are recorded in `uv.lock`. Both files are tracked by `Git`. If you need to change the dependencies, use uv so that the two files stay in sync, and commit both of them:
+
+```
+uv add [package-name]              # add a package that iot itself needs
+uv add --group dev [package-name]  # add a package only needed for development
+uv lock --upgrade                  # update all packages to the latest allowed versions
+uv sync                            # update your environment to match uv.lock
+```
+
+### Building the documentation
+
+To build this documentation on your machine, run:
+
+```
+uv sync --group docs
+uv run jb build docs/book
+```
+
 (Sec_ContribFootnotes)=
 ## Footnotes
 
-[^recent_python]:The most recent version of Python from Anaconda is Python 3.8. `iot` is currently tested to run on Python 3.7 through 3.9.
+[^recent_python]:`iot` requires Python 3.11 or newer. The file `.python-version` sets the version of Python that uv uses by default.
 
 [^commandline_note]:The dollar sign is the end of the command prompt on a Mac. If you are using the Windows operating system, this is usually the right angle bracket (>). No matter the symbol, you don't need to type it (or anything to its left, which shows the current working directory) at the command line before you enter a command; the prompt symbol and preceding characters should already be there.

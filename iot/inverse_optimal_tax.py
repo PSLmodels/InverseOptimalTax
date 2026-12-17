@@ -155,8 +155,7 @@ class IOT:
             binned_data[["mtr", income_measure]] = pd.DataFrame(
                 binned_data[0].tolist(), index=binned_data.index
             )
-            binned_data.drop(columns=0, inplace=True)
-            binned_data.reset_index(inplace=True)
+            binned_data = binned_data.drop(columns=0).reset_index()
             mtr_function = KernelReg(
                 binned_data["mtr"].dropna(),
                 binned_data[income_measure].dropna(),
@@ -383,7 +382,7 @@ class IOT:
             + ((self.theta_z * self.eti * self.mtr) / (1 - self.mtr))
             + ((self.eti * self.z * self.mtr_prime) / (1 - self.mtr) ** 2)
         )
-        integral = np.trapz(
+        integral = np.trapezoid(
             g_z * self.f, self.z
         )  # renormalize to integrate to 1
         g_z = g_z / integral
@@ -400,14 +399,14 @@ class IOT:
         # d_dz_bracket = np.diff(bracket_term) / np.diff(self.z)
         # d_dz_bracket = np.append(d_dz_bracket, d_dz_bracket[-1])
         g_z_numerical = -(1 / self.f) * d_dz_bracket
-        integral = np.trapz(g_z_numerical * self.f, self.z)
+        integral = np.trapezoid(g_z_numerical * self.f, self.z)
         g_z_numerical = g_z_numerical / integral
 
         return g_z, g_z_numerical
 
 
 def find_eti(iot, g_z=None, eti_0=0.25, boundary="z0"):
-    """
+    r"""
     This function solves for the ETI that would result in the
     policy represented via MTRs in IOT being consistent with the
     social welfare function supplied. It solves a first order
