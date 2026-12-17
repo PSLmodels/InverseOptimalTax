@@ -1,0 +1,78 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "iot"
+version = "0.0.0"
+description = "Inverse Optimal Tax Model"
+readme = "README.md"
+license = "CC0-1.0"
+requires-python = ">=3.11"
+authors = [
+    { name = "Jason DeBacker" },
+    { name = "John P. Ryan" },
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Natural Language :: English",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+dependencies = [
+    # aiohttp and requests let Tax-Calculator read policy reform files from URLs
+    "aiohttp",
+    "numpy",
+    # Tax-Calculator 4.x is not compatible with pandas 3
+    "pandas<3",
+    "plotly",
+    "requests",
+    "scipy",
+    "statsmodels",
+    # Tax-Calculator 5.0 removed policy parameters (e.g., PT_rt1) used in the
+    # reform files the examples and notebooks rely on
+    "taxcalc>=4.6.3,<5",
+]
+
+[project.urls]
+Repository = "https://github.com/PSLmodels/InverseOptimalTax"
+Documentation = "https://pslmodels.github.io/InverseOptimalTax"
+
+[dependency-groups]
+# Installed by default with `uv sync`
+dev = [
+    "black",
+    "coverage",
+    "pycodestyle",
+    "pylint",
+    "pytest",
+    "pytest-cov",
+    "pytest-xdist",
+    { include-group = "notebooks" },
+]
+# Tools needed to run the Jupyter notebooks in `examples/` and `docs/`
+notebooks = [
+    "ipykernel",
+    "jupyterlab",
+    "kaleido",
+    "nbformat",
+]
+# Tools needed to build the Jupyter Book documentation: `uv sync --group docs`
+docs = [
+    "jupyter-book<2",
+    "sphinxcontrib-bibtex",
+    { include-group = "notebooks" },
+]
+
+[tool.setuptools]
+packages = ["iot"]
+
+[tool.black]
+line-length = 79
+
+[tool.pytest.ini_options]
+testpaths = ["iot"]

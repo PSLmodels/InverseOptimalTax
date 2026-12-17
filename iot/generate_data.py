@@ -48,8 +48,7 @@ def gen_microdata(
         wgts = np.ones_like(income_vec)
         MARS = np.ones_like(income_vec)
         df = pd.DataFrame({"e00200p": income_vec, "s006": wgts, "MARS": MARS})
-        df.reset_index(inplace=True)
-        df.rename(columns={"index": "REDID"}, inplace=True)
+        df = df.reset_index().rename(columns={"index": "REDID"})
         df["e00200s"] = 0
         df["e00200p"] = df["e00200p"] + df["e00200s"]
         recs = tc.Records(df)

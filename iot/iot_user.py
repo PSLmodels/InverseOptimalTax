@@ -174,7 +174,7 @@ class iot_comparison:
 
     def SaezFig2(self, DS2011=False, upper_bound=None):
         df = self.iot[0].data_original.copy()
-        df.sort_values(by=[self.income_measure], inplace=True)
+        df = df.sort_values(by=[self.income_measure])
         df["zm"] = (
             sum(df[self.income_measure] * df[self.weight_var])
             - np.cumsum(df[self.income_measure] * df[self.weight_var])
@@ -189,8 +189,8 @@ class iot_comparison:
             y_string = r"$z_m / z$"
         if upper_bound is None:
             upper_bound = self.upper_bound
-        df.drop(df[df[self.income_measure] < lower_bound].index, inplace=True)
-        df.drop(df[df[self.income_measure] > upper_bound].index, inplace=True)
+        df = df.drop(df[df[self.income_measure] < lower_bound].index)
+        df = df.drop(df[df[self.income_measure] > upper_bound].index)
         fig = px.line(x=df[self.income_measure], y=df.y_var)
         fig.data[0].hovertemplate = (
             OUTPUT_LABELS[self.income_measure]
