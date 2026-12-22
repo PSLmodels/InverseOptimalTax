@@ -24,12 +24,27 @@ class IOT:
             w.r.t. the marginal tax rate. If a dict, must have keys
             ``knot_points`` and ``eti_values`` with equal-length lists.
         dist_type (None or str): type of distribution to use if
-            parametric; if None, then non-parametric bin weights
+            parametric; if None, then non-parametric bin weights.
+            "dPln" is the double-Pareto log-normal, which adds a
+            power-law lower tail to "Pln"
         kde_bw (scalar or None): bandwidth for KDE estimation
-        mtr_smoother (None or str): method used to smooth the mtr
-            function; if None, then use bin average mtrs
-        mtr_smooth_param (scalar): parameter for mtr_smoother
-        kreg_bw (array_like): bandwidth for kernel regression
+        mtr_smoother (str): method used to smooth the mtr function:
+            "kreg" (equal-width bins over the full earnings range,
+            unweighted kernel regression with one bandwidth),
+            "local_linear" (dollar-width bins of positive earners,
+            population-weighted, bandwidth may vary with earnings; see
+            ``local_linear_mtr``), "local_quadratic" (the same with a
+            local-quadratic fit) or "HSV"
+        mtr_smooth_param (scalar or array_like): number of bins for
+            "kreg"; bin width in dollars, or bin edges, for
+            "local_linear"
+        kreg_bw (array_like or dict): bandwidth in dollars. For
+            "local_linear" a dict with keys ``floor``, ``slope`` and
+            ``cap`` gives a bandwidth of slope * z held between floor
+            and cap
+        pareto_alpha (None or scalar): for "dPln", impose this Pareto
+            index on the upper tail instead of estimating it. Use when
+            the data cannot identify the tail (top-coded survey data)
     """
 
     def __init__(
@@ -43,6 +58,7 @@ class IOT:
         mtr_smoother="kreg",
         mtr_smooth_param=1000,
         kreg_bw=[120_000],
+        pareto_alpha=None,
     ):
         # keep the original data intact
         self.data_original = data.copy()
@@ -53,7 +69,7 @@ class IOT:
         # ]
         # Get income distribution
         self.z, self.F, self.f, self.f_prime = self.compute_income_dist(
-            data, income_measure, weight_var, dist_type, kde_bw
+            data, income_measure, weight_var, dist_type, kde_bw, pareto_alpha
         )
         # see if eti is a scalar
         if isinstance(eti, (int, float)):
@@ -129,10 +145,12 @@ class IOT:
                 weight_var, mtr
             weight_var (str): name of weight measure from data to use
             income_measure (str): name of income measure from data to use
-            mtr_smoother (None or str): method used to smooth the mtr
-                function; if None, then use bin average mtrs
-            mtr_smooth_param (scalar): parameter for mtr_smoother
-            kreg_bw (array_like): bandwidth for kernel regression
+            mtr_smoother (str): "kreg", "local_linear",
+                "local_quadratic" or "HSV"
+            mtr_smooth_param (scalar or array_like): number of bins for
+                "kreg"; bin width in dollars, or bin edges, for
+                "local_linear"
+            kreg_bw (array_like or dict): bandwidth for kernel regression
 
         Returns:
             tuple:
@@ -165,6 +183,19 @@ class IOT:
                 bw=kreg_bw,
             )
             mtr, _ = mtr_function.fit(self.z)
+            mtr_prime = np.gradient(mtr, self.z, edge_order=2)
+        elif mtr_smoother in ("local_linear", "local_quadratic"):
+            mtr = local_linear_mtr(
+                data,
+                self.z,
+                kreg_bw,
+                income_measure,
+                weight_var,
+                bins=mtr_smooth_param,
+                degree=1 if mtr_smoother == "local_linear" else 2,
+            )
+            # Differentiate the fitted curve, so that T'' is the slope of
+            # the T' that enters the weights and the band averages.
             mtr_prime = np.gradient(mtr, self.z, edge_order=2)
         elif mtr_smoother == "HSV":
             # estimate the HSV function on mtrs via weighted least squares
@@ -200,7 +231,13 @@ class IOT:
         return mtr, mtr_prime
 
     def compute_income_dist(
-        self, data, income_measure, weight_var, dist_type, kde_bw=None
+        self,
+        data,
+        income_measure,
+        weight_var,
+        dist_type,
+        kde_bw=None,
+        pareto_alpha=None,
     ):
         """
         Compute the distribution of income (parametrically or not) from
@@ -219,6 +256,8 @@ class IOT:
             dist_type (None or str): type of distribution to use if
                 parametric, if None, then non-parametric bin weights
             kde_bw (array_like): bandwidth for kernel regression
+            pareto_alpha (None or scalar): for "dPln", the imposed
+                upper-tail Pareto index (estimated if None)
 
         Returns:
             tuple:
@@ -354,6 +393,15 @@ class IOT:
             f = pln_pdf(z_line, mu, sigma, alpha)
             F = pln_cdf(z_line, mu, sigma, alpha)
             f_prime = pln_dpdf(z_line, mu, sigma, alpha)
+        elif dist_type == "dPln":
+            params = fit_dpln(
+                data[income_measure], data[weight_var], pareto_alpha
+            )
+            # keep the estimates: (mu, sigma, alpha, beta)
+            self.dist_params = dict(
+                zip(["mu", "sigma", "alpha", "beta"], params)
+            )
+            F, f, f_prime = dpln_dist(z_line, *params)
         else:
             print("Please enter a valid value for dist_type")
             assert False
@@ -387,6 +435,9 @@ class IOT:
             g_z * self.f, self.z
         )  # renormalize to integrate to 1
         g_z = g_z / integral
+        # Keep the integrals before rescaling. Multiplying g_z by its
+        # integral gives back the weights in units of public funds.
+        self.weight_integrals = {"g_z": integral}
 
         # use Lockwood and Weinzierl formula, which should be equivalent but using numerical differentiation
         bracket_term = (
@@ -402,11 +453,12 @@ class IOT:
         g_z_numerical = -(1 / self.f) * d_dz_bracket
         integral = np.trapz(g_z_numerical * self.f, self.z)
         g_z_numerical = g_z_numerical / integral
+        self.weight_integrals["g_z_numerical"] = integral
 
         return g_z, g_z_numerical
 
 
-def find_eti(iot, g_z=None, eti_0=0.25, boundary="z0"):
+def find_eti(iot, g_z=None, eti_0=0.25, boundary="z0", tail=0.0):
     """
     This function solves for the ETI that would result in the
     policy represented via MTRs in IOT being consistent with the
@@ -424,6 +476,12 @@ def find_eti(iot, g_z=None, eti_0=0.25, boundary="z0"):
             (solves the ODE with eti_0), or "inf" to use the
             transversality condition that
             epsilon(z)*T'(z)/(1-T'(z))*z*f(z) -> 0 as z -> inf.
+        tail (scalar): for boundary="inf", the part of the integral
+            that lies beyond the income grid, int_{z_max}^inf (1 - g) dF.
+            The default of zero drops it. ``utility_weights`` returns
+            it for utility-based weights, and for a platform's own
+            weights in units of public funds it is
+            eti*T'/(1-T')*z*f at z_max.
 
     Returns:
         eti_beliefs (array-like): vector of ETI beliefs over z
@@ -455,14 +513,14 @@ def find_eti(iot, g_z=None, eti_0=0.25, boundary="z0"):
     elif boundary == "inf":
         # Transversality condition: eps(z)*T'/(1-T')*z*f -> 0 as z -> inf
         # eps(z) = [(1-T'(z))/T'(z)] * [1/(z*f(z))] * int_z^inf (1 - g(zt)) f(zt) dzt
-        # CAUTION: the integral is truncated at the top of the income
-        # grid (z_max), so the mass of int_{z_max}^inf (1-g) f dz is
-        # dropped. This biases the implied eti toward zero as z
-        # approaches z_max (verified via a self-consistency test in
-        # which passing the model's own raw g_z should return the
-        # constant eti used to generate it). Interpret results near
-        # the top of the grid, and comparisons between the two
-        # boundary conditions, with this truncation bias in mind.
+        # The grid stops at z_max, so int_{z_max}^inf (1-g) f dz has to
+        # be supplied through ``tail``. With tail=0 that mass is
+        # dropped, which biases the implied eti toward zero as z
+        # approaches z_max (passing the model's own raw g_z then fails
+        # to return the constant eti used to generate it). The weights
+        # must also average to one over the whole fitted density, not
+        # only over the grid, or the integral does not vanish at the
+        # bottom.
         integrand = (1 - g_z) * iot.f
         # Reverse cumulative integral: int_z^inf = int_0^inf - int_0^z
         # Compute using reverse cumsum of trapezoid contributions
@@ -472,8 +530,8 @@ def find_eti(iot, g_z=None, eti_0=0.25, boundary="z0"):
         trap_contributions = 0.5 * (integrand[:-1] + integrand[1:]) * dz
         # Reverse cumulative sum to get integral from z to z_max
         rev_cumsum = np.flip(np.cumsum(np.flip(trap_contributions)))
-        # Append 0 for the last point (integral from z_max to inf ~ 0)
-        tail_integral = np.append(rev_cumsum, 0.0)
+        # At the last point only the mass beyond the grid remains
+        tail_integral = np.append(rev_cumsum, 0.0) + tail
 
         eti_beliefs = (
             ((1 - iot.mtr) / iot.mtr) * (1 / (iot.z * iot.f)) * tail_integral
@@ -482,6 +540,341 @@ def find_eti(iot, g_z=None, eti_0=0.25, boundary="z0"):
         raise ValueError(f"boundary must be 'z0' or 'inf', got '{boundary}'")
 
     return eti_beliefs
+
+
+def utility_weights(
+    iot,
+    gamma=1.0,
+    floor=5_000,
+    data=None,
+    consumption="aftertax_income",
+    income_measure="e00200",
+    weight_var="s006",
+    bw=None,
+    bins=1000,
+):
+    r"""
+    Welfare weights of a planner who adds up the utilities of tax units
+    with constant relative risk aversion ``gamma``: the marginal utility
+    of consumption, averaged at each earnings level and scaled to
+    average one over the fitted earnings density,
+
+    .. math::
+        g(z) = \frac{E[c^{-\gamma} | z]}{E[c^{-\gamma}]}
+
+    With ``gamma=1`` (log utility) an extra dollar is worth twice as
+    much to a tax unit consuming half as much. ``gamma=0`` gives equal
+    weights. Without income effects these are generalized welfare
+    weights motivated by the utility function, not weights derived
+    from it.
+
+    The average is taken over the whole fitted density, including the
+    mass below and above the income grid. Above the grid, consumption
+    is assumed to rise in proportion to earnings and earnings to follow
+    a Pareto tail with the density's local index at z_max.
+
+    Args:
+        iot (IOT): instance of the IOT class, for the grid and density
+        gamma (scalar): curvature of utility
+        floor (scalar): lowest consumption used, in dollars. Reported
+            consumption near or below zero would otherwise dominate
+            the average marginal utility
+        data (None or Pandas DataFrame): micro data with columns
+            consumption, income_measure and weight_var. The data
+            behind the fit by default
+        consumption (str): name of the consumption proxy in data
+        income_measure (str): name of income measure from data to use
+        weight_var (str): name of weight measure from data to use
+        bw (None, scalar, array_like or dict): bandwidth for smoothing
+            marginal utility over earnings, see ``bandwidth``. The
+            default is 15% of earnings between $2,500 and $120,000
+        bins (scalar or array_like): bin width in dollars, or bin edges
+
+    Returns:
+        tuple:
+            * g_z (array_like): weights on the income grid
+            * tail (scalar): int_{z_max}^inf (1 - g) dF, the term
+                ``find_eti(boundary="inf")`` needs beyond the grid
+    """
+    if gamma == 0:
+        return np.ones_like(iot.z), 0.0
+    if data is None:
+        data = iot.data_original
+    if bw is None:
+        bw = dict(floor=2_500, slope=0.15, cap=120_000)
+    marginal = data[[income_measure, weight_var]].assign(
+        mtr=np.maximum(data[consumption], floor) ** -gamma
+    )
+    m = local_linear_mtr(marginal, iot.z, bw, income_measure, weight_var, bins)
+    above = 1 - iot.F[-1]
+    pareto = iot.z[-1] * iot.f[-1] / above
+    m_above = m[-1] * pareto / (pareto + gamma)
+    mean = iot.F[0] * m[0] + np.trapz(m * iot.f, iot.z) + above * m_above
+    return m / mean, above * (1 - m_above / mean)
+
+
+def _log_mills(t):
+    """Log of the Mills ratio (1 - Phi(t)) / phi(t), stable in both tails."""
+    return scipy.special.log_ndtr(-t) - st.norm.logpdf(t)
+
+
+def _dpln_parts(y, mu, sigma, alpha, beta):
+    """
+    Log density of log earnings under the double-Pareto log-normal, and
+    its slope. The slope is theta_z: it tends to -alpha in the upper
+    tail and to beta in the lower tail.
+    """
+    t = (y - mu) / sigma
+    u1, u2 = alpha * sigma - t, beta * sigma + t
+    r1, r2 = _log_mills(u1), _log_mills(u2)
+    both = np.logaddexp(r1, r2)
+    logp = np.log(alpha * beta / (alpha + beta)) + st.norm.logpdf(t) + both
+    # with R'(u) = u R(u) - 1 the constants cancel in the ratio
+    slope = (-t + u2 * np.exp(r2 - both) - u1 * np.exp(r1 - both)) / sigma
+    return logp, slope
+
+
+def dpln_dist(z, mu, sigma, alpha, beta):
+    """
+    Double-Pareto log-normal distribution (Reed and Jorgensen 2004):
+    log earnings are a normal plus an exponential minus an exponential.
+    Earnings then have power-law tails at both ends, with density
+    proportional to z**(-alpha - 1) at the top and z**(beta - 1) at
+    the bottom.
+
+    Args:
+        z (array_like): earnings levels
+        mu, sigma (scalar): mean and standard deviation of the normal part
+        alpha (scalar): Pareto index of the upper tail
+        beta (scalar): power-law index of the lower tail
+
+    Returns:
+        tuple: F, f and f_prime at each z
+    """
+    z = np.asarray(z, dtype=float)
+    logp, slope = _dpln_parts(np.log(z), mu, sigma, alpha, beta)
+    f = np.exp(logp) / z
+    f_prime = f * (slope - 1) / z
+    t = (np.log(z) - mu) / sigma
+    lphi = st.norm.logpdf(t)
+    F = st.norm.cdf(t) - (
+        beta * np.exp(lphi + _log_mills(alpha * sigma - t))
+        - alpha * np.exp(lphi + _log_mills(beta * sigma + t))
+    ) / (alpha + beta)
+    return F, f, f_prime
+
+
+def fit_dpln(z, weights, alpha=None):
+    """
+    Weighted maximum likelihood for the double-Pareto log-normal.
+
+    Args:
+        z (array_like): positive earnings
+        weights (array_like): sampling weights
+        alpha (None or scalar): impose this upper-tail Pareto index;
+            if None it is estimated with the other parameters
+
+    Returns:
+        tuple: mu, sigma, alpha, beta
+    """
+    y = np.log(np.asarray(z, dtype=float))
+    w = np.asarray(weights, dtype=float)
+    w = w / w.sum()
+    m = np.sum(w * y)
+    s = np.sqrt(np.sum(w * (y - m) ** 2))
+    free = alpha is None
+
+    def unpack(p):
+        return (p[0], p[1], p[3] if free else alpha, p[2])
+
+    def nll(p):
+        return -np.sum(w * _dpln_parts(y, *unpack(p))[0])
+
+    # (mu, sigma, beta[, alpha]); the exponential parts absorb some of
+    # the spread, so sigma starts below the standard deviation
+    starts = [
+        [m + 0.3, 0.5 * s, 1.0],
+        [m + 0.5, 0.4 * s, 0.8],
+        [m, 0.7 * s, 1.5],
+    ]
+    bounds = [(None, None), (0.05, None), (0.05, 200)]
+    if free:
+        starts = [p + [a] for p, a in zip(starts, (2.5, 3.0, 2.0))]
+        bounds = bounds + [(0.05, 200)]
+    best = min(
+        (
+            scipy.optimize.minimize(nll, p, method="L-BFGS-B", bounds=bounds)
+            for p in starts
+        ),
+        key=lambda r: r.fun,
+    )
+    return tuple(float(v) for v in unpack(best.x))
+
+
+def band_weights(iot, cuts):
+    r"""
+    Average weight within earnings bands, without differentiating the
+    rate schedule or the density. Integrating the weight formula over
+    [a, b] gives
+
+    .. math::
+        \int_a^b g(z) f(z) dz = F(b) - F(a) + A(b) - A(a), \quad
+        A(z) = \varepsilon z f(z) \frac{T'(z)}{1 - T'(z)}
+
+    with A equal to zero at zero and in the limit. The bands therefore
+    average to exactly one over the whole population. Each band depends
+    on the smoothed rates only through their level at its two cuts, so
+    place cuts away from statutory thresholds.
+
+    Args:
+        iot (IOT): instance of the IOT class
+        cuts (array_like): increasing earnings levels on the grid
+
+    Returns:
+        tuple:
+            * weights (array_like): average weight below the first
+                cut, between consecutive cuts and above the last cut
+            * mass (array_like): share of the fitted population in
+                each band
+    """
+    cuts = np.asarray(cuts, dtype=float)
+    A = iot.eti * iot.z * iot.f * iot.mtr / (1 - iot.mtr)
+    A_cut = np.r_[0, np.interp(cuts, iot.z, A), 0]
+    F_cut = np.r_[0, np.interp(cuts, iot.z, iot.F), 1]
+    mass = np.diff(F_cut)
+    return (mass + np.diff(A_cut)) / mass, mass
+
+
+def bin_mtrs(data, income_measure="e00200", weight_var="s006", bins=1000):
+    """
+    Weighted average marginal tax rate by earnings bin.
+
+    Only tax units with positive earnings enter, matching the sample
+    behind the fitted earnings density. Bin edges are in dollars and do
+    not depend on the largest earnings value in the file, so the same
+    bins apply to every policy and year.
+
+    Args:
+        data (Pandas DataFrame): micro data with columns income_measure,
+            weight_var and mtr
+        income_measure (str): name of income measure from data to use
+        weight_var (str): name of weight measure from data to use
+        bins (scalar or array_like): bin width in dollars, or bin edges
+
+    Returns:
+        Pandas DataFrame: one row per nonempty bin with the weighted
+            mean earnings ``z`` and rate ``mtr``, the summed weight
+            ``weight``, the record count ``n`` and the standard error
+            ``se`` of the mean rate (records treated as independent)
+    """
+    data = data[(data[income_measure] > 0) & (data[weight_var] > 0)]
+    z = data[income_measure].to_numpy(dtype=float)
+    w = data[weight_var].to_numpy(dtype=float)
+    y = data["mtr"].to_numpy(dtype=float)
+    if np.ndim(bins) == 0:
+        idx = np.floor_divide(z, bins).astype(int)
+    else:
+        idx = np.digitize(z, np.asarray(bins, dtype=float))
+    _, idx = np.unique(idx, return_inverse=True)
+    weight = np.bincount(idx, w)
+    mtr = np.bincount(idx, w * y) / weight
+    se = np.sqrt(np.bincount(idx, (w * (y - mtr[idx])) ** 2)) / weight
+    return pd.DataFrame(
+        {
+            "z": np.bincount(idx, w * z) / weight,
+            "mtr": mtr,
+            "weight": weight,
+            "n": np.bincount(idx),
+            "se": se,
+        }
+    )
+
+
+def bandwidth(z, bw):
+    """
+    Kernel bandwidth in dollars at each earnings level z.
+
+    Args:
+        z (array_like): earnings levels
+        bw (scalar, array_like or dict): one bandwidth for every z, or
+            a dict with keys ``floor``, ``slope`` and ``cap`` for a
+            bandwidth of ``slope * z`` held between ``floor`` and ``cap``
+
+    Returns:
+        array_like: bandwidth at each z
+    """
+    z = np.asarray(z, dtype=float)
+    if not isinstance(bw, dict):
+        return np.full_like(z, np.ravel(bw)[0])
+    # min(max(floor, slope * z), cap) with rounded corners. A kink in
+    # the bandwidth would put a jump in T''(z), and so in the weights.
+    h = (bw["floor"] ** 4 + (bw["slope"] * z) ** 4) ** 0.25
+    return h / (1 + (h / bw["cap"]) ** 4) ** 0.25
+
+
+def local_linear_mtr(
+    data,
+    z_eval,
+    bw,
+    income_measure="e00200",
+    weight_var="s006",
+    bins=1000,
+    degree=1,
+):
+    """
+    Population-weighted local-polynomial fit of marginal tax rates
+    (local linear by default).
+
+    Rates are first averaged within the dollar bins of ``bin_mtrs``.
+    Each bin then counts in proportion to the tax units it represents,
+    so the fit approximates a weighted local-linear regression on the
+    micro data and sparse bins in the upper tail carry little weight.
+    The Gaussian kernel bandwidth is set at the evaluation point and
+    may rise with earnings (see ``bandwidth``): a few thousand dollars
+    resolves the EITC range, where records are dense, while the upper
+    tail needs far more smoothing.
+
+    Args:
+        data (Pandas DataFrame): micro data with columns income_measure,
+            weight_var and mtr
+        z_eval (array_like): earnings levels at which to evaluate
+        bw (scalar, array_like or dict): bandwidth, see ``bandwidth``
+        income_measure (str): name of income measure from data to use
+        weight_var (str): name of weight measure from data to use
+        bins (scalar or array_like): bin width in dollars, or bin edges
+        degree (int): 1 for a local-linear fit, 2 for local quadratic.
+            At the same bandwidth the quadratic fit flattens peaks and
+            troughs less (the EITC phase-in), with more noise where
+            records are sparse
+
+    Returns:
+        array_like: fitted marginal tax rate at each z_eval
+    """
+    if degree not in (1, 2):
+        raise ValueError(f"degree must be 1 or 2, got {degree}")
+    binned = bin_mtrs(data, income_measure, weight_var, bins)
+    x, y, w = (binned[c].to_numpy() for c in ["z", "mtr", "weight"])
+    z_eval = np.asarray(z_eval, dtype=float)
+    h = bandwidth(z_eval, bw)
+    fit = np.empty_like(z_eval)
+    for i in range(0, len(z_eval), 2000):  # limit memory use
+        d = x - z_eval[i : i + 2000, None]
+        k = w * np.exp(-0.5 * (d / h[i : i + 2000, None]) ** 2)
+        if degree == 1:
+            s0, s1, s2 = k.sum(1), (k * d).sum(1), (k * d**2).sum(1)
+            t0, t1 = k @ y, (k * d) @ y
+            fit[i : i + 2000] = (s2 * t0 - s1 * t1) / (s0 * s2 - s1**2)
+            continue
+        # Weighted least squares on (1, u, u^2), with distances u in
+        # bandwidths so the normal equations stay well conditioned.
+        u = d / h[i : i + 2000, None]
+        s = [(k * u**p).sum(1) for p in range(5)]
+        lhs = np.stack(
+            [np.stack([s[r + c] for c in range(3)], -1) for r in range(3)], -2
+        )
+        rhs = np.stack([(k * u**p) @ y for p in range(3)], -1)
+        fit[i : i + 2000] = np.linalg.solve(lhs, rhs[..., None])[:, 0, 0]
+    return fit
 
 
 def wm(value, weight):
