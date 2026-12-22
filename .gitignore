@@ -138,5 +138,20 @@ archive/
 .DS_Store
 /.vscode/settings.json
 
-# Generated plots
+# Generated plots and tables
 /examples/plots/
+/examples/*.csv
+
+# Paper: LaTeX build output and local working documents
+/Writing/*.pdf
+/Writing/*.docx
+/Writing/*.html
+/Writing/*.aux
+/Writing/*.bbl
+/Writing/*.blg
+/Writing/*.fdb_latexmk
+/Writing/*.fls
+/Writing/*.out
+/Writing/*.synctex.gz
+/Writing/*.md
+!/Writing/AGENTS.md

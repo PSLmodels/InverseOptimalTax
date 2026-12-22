@@ -1,4 +1,4 @@
-from iot.inverse_optimal_tax import IOT
+from iot.inverse_optimal_tax import IOT, band_weights
 from iot.generate_data import gen_microdata
 from iot.constants import CURRENT_YEAR, OUTPUT_LABELS
 
@@ -39,6 +39,8 @@ class iot_comparison:
             parametric, if None, then non-parametric bin weights
         mtr_smoother (None or str): method used to smooth our mtr
             function, if None, then use bin average mtrs
+        pareto_alpha (None or scalar): upper-tail Pareto index to
+            impose when dist_type is "dPln" (estimated if None)
 
     Returns:
         iot_comparison class instance
@@ -64,6 +66,7 @@ class iot_comparison:
         mtr_smoother="kreg",
         mtr_smooth_param=1000,
         kreg_bw=[120_000],
+        pareto_alpha=None,
     ):
         self.income_measure = income_measure
         self.weight_var = weight_var
@@ -113,10 +116,11 @@ class iot_comparison:
                     mtr_smoother=mtr_smoother,
                     mtr_smooth_param=mtr_smooth_param,
                     kreg_bw=kreg_bw,
+                    pareto_alpha=pareto_alpha,
                 )
             )
 
-    def plot(self, var="g_z"):
+    def plot(self, var="g_z", pctiles=(), reference=None, upper_pctile=None):
         """
         Used to plot the attributes of the IOT class objects
         for each policy.
@@ -130,9 +134,11 @@ class iot_comparison:
                  * 'theta_z' for elasticity of the tax base
                  * 'g_z' for social welfare weights
 
-        Note:
-            `f`, `f_prime`, and `theta_z` are common between all
-                policies, and therefore are not comparative.
+            pctiles: percentiles to mark on the earnings axis.
+            reference: IOT fit defining the cutoffs (first fit by default).
+            upper_pctile: end the displayed range at this percentile.
+
+        Density and tax base elasticity plots show only the first fit.
 
         Returns:
             fig (plotly.express figure)
@@ -153,7 +159,13 @@ class iot_comparison:
             y = []
             for i in self.iot:
                 y.append(i.df()[var][start_idx:])
-            fig = px.line(x=self.iot[0].df().z[start_idx:], y=y)
+            # Use SVG for annotated exports. WebGL drops sections of
+            # dashed curves on the dense simulation grid.
+            fig = px.line(
+                x=self.iot[0].df().z[start_idx:],
+                y=y,
+                render_mode="svg" if len(pctiles) else "auto",
+            )
             for j in enumerate(self.labels):
                 fig.data[j[0]].name = j[1]
                 fig.data[j[0]].hovertemplate = (
@@ -170,6 +182,36 @@ class iot_comparison:
             xaxis_title=OUTPUT_LABELS[self.income_measure],
             yaxis_title=OUTPUT_LABELS[var],
         )
+        if reference is None:
+            reference = self.iot[0]
+        if upper_pctile is not None:
+            upper = income_at_pctile(reference, upper_pctile)
+            # Limit the data for y-axis autoscaling. Keep the first point
+            # beyond the cutoff so the curves reach the right edge.
+            for trace in fig.data:
+                stop = np.searchsorted(trace.x, upper) + 1
+                trace.x, trace.y = trace.x[:stop], trace.y[:stop]
+            fig.update_xaxes(range=[0, upper])
+        for p in pctiles:
+            if upper_pctile is not None and p > upper_pctile:
+                continue
+            cutoff = income_at_pctile(reference, p)
+            fig.add_vline(
+                x=cutoff,
+                line_color="#636b74",
+                line_dash="dash",
+                line_width=1.3,
+                layer="below",
+            )
+            fig.add_annotation(
+                x=cutoff,
+                y=1,
+                yref="paper",
+                text=f"P{p:g}",
+                xanchor="right" if p == upper_pctile else "center",
+                yanchor="bottom",
+                showarrow=False,
+            )
         return fig
 
     def SaezFig2(self, DS2011=False, upper_bound=None):
@@ -359,6 +401,74 @@ class iot_comparison:
                 "Choose from: None, 'md', 'tex', 'excel', 'csv'."
             )
 
+    def band_table(self, pctiles=(10, 25, 50, 80, 95, 99), mass=False):
+        """
+        Average weight within percentile bands of positive earnings for
+        each candidate policy, from the integrated weight formula (see
+        ``band_weights``). Unlike weights at single percentiles, these
+        do not use the slope of the rate schedule or of the density.
+
+        The cuts are percentiles of each policy's own micro data, not
+        of the fitted density, so every specification is compared at
+        the same earnings levels. The default cuts avoid the 90th
+        percentile, which sits at the Social Security taxable maximum.
+
+        Because the cuts come from the data and the averages from the
+        fitted density, a band named for 1 percent of the data can hold
+        a different share of the fitted density. ``mass=True`` returns
+        those fitted shares, which should be reported with the weights.
+
+        Args:
+            pctiles (array_like): percentiles separating the bands
+            mass (bool): return each band's share of the fitted
+                density in place of its average weight
+
+        Returns:
+            DataFrame: one row per policy, one column per band
+        """
+        edges = [0, *pctiles, 100]
+        columns = [f"P{a:g}-P{b:g}" for a, b in zip(edges[:-1], edges[1:])]
+        rows = {}
+        for label, fit in zip(self.labels, self.iot):
+            cuts = empirical_pctile(
+                fit, pctiles, self.income_measure, self.weight_var
+            )
+            rows[label] = band_weights(fit, cuts)[int(mass)]
+        table = pd.DataFrame.from_dict(rows, orient="index", columns=columns)
+        return table.rename_axis("Candidate")
+
+
+def empirical_pctile(
+    iot, pctile=50, income_measure="e00200", weight_var="s006"
+):
+    """
+    Weighted percentile of positive earnings in the micro data behind a
+    fit. Unlike ``income_at_pctile`` it does not move with the fitted
+    density.
+
+    Args:
+        iot (IOT): instance of the IOT class
+        pctile (scalar or array_like): percentiles between 0 and 100
+        income_measure (str): name of income measure in the data
+        weight_var (str): name of weight measure in the data
+
+    Returns:
+        scalar or array_like: earnings at each percentile
+    """
+    data = iot.data_original
+    data = data[(data[income_measure] > 0) & (data[weight_var] > 0)]
+    data = data.sort_values(income_measure)
+    share = data[weight_var].cumsum() / data[weight_var].sum()
+    return np.interp(np.asarray(pctile) / 100, share, data[income_measure])
+
+
+def income_at_pctile(iot, pctile=50):
+    """Invert the fitted CDF, rejecting cutoffs outside the income grid."""
+    probability = pctile / 100
+    if not 0 <= probability <= 1 or not iot.F[0] <= probability <= iot.F[-1]:
+        raise ValueError(f"P{pctile} is outside the fitted income grid")
+    return float(np.interp(probability, iot.F, iot.z))
+
 
 def gz_at_pctile(iot, pctile=50):
     """
@@ -373,5 +483,5 @@ def gz_at_pctile(iot, pctile=50):
     Returns:
         scalar: g(z) evaluated at the income corresponding to pctile
     """
-    z_star = np.interp(pctile / 100, iot.F, iot.z)
+    z_star = income_at_pctile(iot, pctile)
     return float(np.interp(z_star, iot.z, iot.g_z))

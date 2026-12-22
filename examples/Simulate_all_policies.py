@@ -18,10 +18,10 @@ import plotly.graph_objects as go
 # set plotly template
 template = "plotly_white"
 COLOR_SEQUENCE = ["red", "blue"]  # Republican, Democrat
-dash_sequence = ['dash', 'dot', 'dashdot', "solid"]  # 2012, 2016, 2020
+dash_sequence = ["dash", "dot", "dashdot", "solid"]  # 2012, 2016, 2020
 
 # Create path for plots to be saved to
-CUR_DIR = os.getcwd()
+CUR_DIR = os.path.dirname(os.path.abspath(__file__))
 path = os.path.join(CUR_DIR, "plots")
 if not os.path.exists(path):
     os.makedirs(path)
@@ -42,17 +42,49 @@ baseline_2020 = "https://raw.githubusercontent.com/PSLmodels/examples/main/psl_e
 
 
 candidate_dict = {
-    "Obama 2015": {"policy_path": obama2015_path, "baseline_path": [pre_2020_baseline], "start_year": 2016},
-    "Romney 2012": {"policy_path": romney2012_path, "baseline_path": [pre_2020_baseline], "start_year": 2014}, #wanted to do 13,  but taxcalc with CPS only goes to 14
-    "Clinton 2016": {"policy_path": clinton2016_path, "baseline_path": [pre_2020_baseline], "start_year": 2017},
-    "Trump 2016": {"policy_path": trump2016_path, "baseline_path": [pre_2020_baseline], "start_year": 2017},
-    "Biden 2020": {"policy_path": biden2020_path, "baseline_path": [pre_2020_baseline, baseline_2020], "start_year": 2021},
-    "Trump 2020": {"policy_path": trump2020_path, "baseline_path": [pre_2020_baseline], "start_year": 2021},
+    "Obama 2015": {
+        "policy_path": obama2015_path,
+        "baseline_path": [pre_2020_baseline],
+        "start_year": 2016,
+    },
+    "Romney 2012": {
+        "policy_path": romney2012_path,
+        "baseline_path": [pre_2020_baseline],
+        "start_year": 2014,
+    },  # wanted to do 13,  but taxcalc with CPS only goes to 14
+    "Clinton 2016": {
+        "policy_path": clinton2016_path,
+        "baseline_path": [pre_2020_baseline],
+        "start_year": 2017,
+    },
+    "Trump 2016": {
+        "policy_path": trump2016_path,
+        "baseline_path": [pre_2020_baseline],
+        "start_year": 2017,
+    },
+    "Biden 2020": {
+        "policy_path": biden2020_path,
+        "baseline_path": [pre_2020_baseline, baseline_2020],
+        "start_year": 2021,
+    },
+    "Trump 2020": {
+        "policy_path": trump2020_path,
+        "baseline_path": [pre_2020_baseline],
+        "start_year": 2021,
+    },
     # "Harris 2024": {"policy_path": harris2024_path, "baseline_path": [pre_2020_baseline, baseline_2020], "start_year": 2025},
     # "Trump 2024": {"policy_path": trump2024_path, "baseline_path": [pre_2020_baseline, baseline_2020], "start_year": 2025}
-    "Harris 2024": {"policy_path": harris2024_path, "baseline_path": None, "start_year": 2026},  # Use 2026 for these candidates since largest diff is how treat TCJA expirations
-    "Trump 2024": {"policy_path": trump2024_path, "baseline_path": None, "start_year": 2026}
-    }
+    "Harris 2024": {
+        "policy_path": harris2024_path,
+        "baseline_path": None,
+        "start_year": 2026,
+    },  # Use 2026 for these candidates since largest diff is how treat TCJA expirations
+    "Trump 2024": {
+        "policy_path": trump2024_path,
+        "baseline_path": None,
+        "start_year": 2026,
+    },
+}
 
 # %%
 # Create IOT objects for each candidate platform
@@ -63,14 +95,14 @@ labels = list(candidate_dict.keys())
 years = [v["start_year"] for v in candidate_dict.values()]
 for k, v in candidate_dict.items():
     # with open(v["policy_path"], "r") as file:
-        # json1 = file.read()
-    json1 = v["policy_path"]#json.load(open(v["policy_path"]))
+    # json1 = file.read()
+    json1 = v["policy_path"]  # json.load(open(v["policy_path"]))
     print(json1)
     policies.append(json1)
     baseline_policies.append(v["baseline_path"])
 
-#income_measure = "expanded_income"
-income_measure = "e00200" # default
+# income_measure = "expanded_income"
+income_measure = "e00200"  # default
 
 iot_all = iot_user.iot_comparison(
     policies=policies,
@@ -81,7 +113,7 @@ iot_all = iot_user.iot_comparison(
     data="CPS",
     income_measure=income_measure,
     dist_type="Pln",
-    #mtr_wrt=income_measure
+    # mtr_wrt=income_measure
 )
 
 # %%
@@ -99,72 +131,14 @@ fplot = iot_all.plot(var="f")
 fplot.update_layout(
     template=template,
 )
-fplot.write_image(
-            os.path.join(path, "income_dist.png")
-        )
+fplot.write_image(os.path.join(path, "income_dist.png"))
 
 # %%
-# Plot distribution f(z) with histogram
-z_max = 300_000
-data = iot_all.iot[0].data_original
-data_capped = data[data[income_measure] <= z_max]
+# Figure 1 and the common percentile reference use the 2016 CPS fit.
+from paper_figures import export_earnings, export_comparisons
 
-# Create weighted histogram
-hist, bin_edges = np.histogram(
-    data_capped[income_measure], bins=15, weights=data_capped['s006'], density=True
-)
-bin_centers = (bin_edges[:-1] + bin_edges[1:]) / 2
-
-# Create figure
-fig = go.Figure()
-fig.add_trace(go.Bar(
-    x=bin_centers, y=hist, name='Data', opacity=0.6,
-    width=bin_edges[1] - bin_edges[0]
-))
-
-# Add fitted distribution
-iot_obj = iot_all.iot[0]
-mask = iot_obj.z <= z_max
-fig.add_trace(go.Scatter(
-    x=iot_obj.z[mask], y=iot_obj.f[mask], mode='lines',
-    name='Fitted f(z)', line=dict(color='red', width=2)
-))
-
-fig.update_layout(
-    template=template, xaxis_title='Income', yaxis_title='Density f(z)',
-    xaxis=dict(range=[0, z_max])
-)
-fig.write_image(os.path.join(path, "income_dist_histogram.png"))
-
-# %%
-# Plot distribution of log income with histogram and estimated density
-data_pos = data[data[income_measure] > 0]
-log_income = np.log(data_pos[income_measure])
-
-hist_log, bin_edges_log = np.histogram(
-    log_income, bins=20, weights=data_pos['s006'], density=True
-)
-bin_centers_log = (bin_edges_log[:-1] + bin_edges_log[1:]) / 2
-
-# Transform fitted density: f_{log z}(y) = f(z) * z  (change of variables)
-iot_obj = iot_all.iot[0]
-mask_pos = iot_obj.z > 0
-z_pos = iot_obj.z[mask_pos]
-f_log = iot_obj.f[mask_pos] * z_pos
-
-fig_log = go.Figure()
-fig_log.add_trace(go.Bar(
-    x=bin_centers_log, y=hist_log, name='Data', opacity=0.6,
-    width=bin_edges_log[1] - bin_edges_log[0]
-))
-fig_log.add_trace(go.Scatter(
-    x=np.log(z_pos), y=f_log, mode='lines',
-    name='Fitted f(log z)', line=dict(color='red', width=2)
-))
-fig_log.update_layout(
-    template=template, xaxis_title='Log Income', yaxis_title='Density',
-)
-fig_log.write_image(os.path.join(path, "income_dist_histogram_log.png"), scale=4)
+reference = iot_all.iot[years.index(2016)]
+export_earnings(iot_all, reference, path)
 
 # %%
 # Plots of theta(z) for each year/candidate
@@ -172,102 +146,82 @@ theta_plot = iot_all.plot(var="theta_z")
 theta_plot.update_layout(
     template=template,
 )
-theta_plot.write_image(
-            os.path.join(path, "theta.png"),
-            scale=4
-        )
+theta_plot.write_image(os.path.join(path, "theta.png"), scale=4)
 
 # %%
-# Plot marginal tax rates for each year/candidate
-mtr_plot = iot_all.plot(var="mtr")
-mtr_plot.update_layout(
-    template=template,
-    xaxis_title="Income",
-    yaxis_title="MTR",
-)
-mtr_plot.update_traces(
-    line=dict(dash="dot", color="blue"),
-    selector=dict(name="Obama 2015")
-)
-mtr_plot.update_traces(
-    line=dict(dash="dot", color="red"),
-    selector=dict(name="Romney 2012")
-)
-mtr_plot.update_traces(
-    line=dict(dash="dash", color="blue"),
-    selector=dict(name="Clinton 2016")
-)
-mtr_plot.update_traces(
-    line=dict(dash="dash", color="red"),
-    selector=dict(name="Trump 2016")
-)
-mtr_plot.update_traces(
-    line=dict(dash="dashdot", color="blue"),
-    selector=dict(name="Biden 2020")
-)
-mtr_plot.update_traces(
-    line=dict(dash="dashdot", color="red"),
-    selector=dict(name="Trump 2020")
-)
-mtr_plot.update_traces(
-    line=dict(dash="solid", color="blue"),
-    selector=dict(name="Harris 2024")
-)
-mtr_plot.update_traces(
-    line=dict(dash="solid", color="red"),
-    selector=dict(name="Trump 2024")
-)
-# mtr_plot.update_xaxes(range=[0, 850000])
-
-mtr_plot.write_image(
-            os.path.join(path, "mtr_all.png"),
-            scale=4
-        )
+# Use these same dollar cutoffs for every candidate and both axes.
+for p in (50, 90, 99):
+    print(f"P{p} = ${iot_user.income_at_pctile(reference, p):,.0f}")
+export_comparisons(iot_all, reference, path)
 
 # %%
-# plots of g(z) for each year/candidate
-gz_plot = iot_all.plot(var="g_z")
-gz_plot.update_layout(
-    template=template,
-)
-gz_plot.update_traces(
-    line=dict(dash="dot", color="blue"),
-    selector=dict(name="Obama 2015")
-)
-gz_plot.update_traces(
-    line=dict(dash="dot", color="red"),
-    selector=dict(name="Romney 2012")
-)
-gz_plot.update_traces(
-    line=dict(dash="dash", color="blue"),
-    selector=dict(name="Clinton 2016")
-)
-gz_plot.update_traces(
-    line=dict(dash="dash", color="red"),
-    selector=dict(name="Trump 2016")
-)
-gz_plot.update_traces(
-    line=dict(dash="dashdot", color="blue"),
-    selector=dict(name="Biden 2020")
-)
-gz_plot.update_traces(
-    line=dict(dash="dashdot", color="red"),
-    selector=dict(name="Trump 2020")
-)
-gz_plot.update_traces(
-    line=dict(dash="solid", color="blue"),
-    selector=dict(name="Harris 2024")
-)
-gz_plot.update_traces(
-    line=dict(dash="solid", color="red"),
-    selector=dict(name="Trump 2024")
-)
-# gz_plot.update_xaxes(range=[0, 850000])
+# Smoothing: compare bandwidths against bin-average rates, then
+# show how the narrower smoothing (paper_figures.NARROW) changes the gaps
+# within each election. iot_narrow holds the same fits as iot_all with only
+# the rate schedules and weights re-estimated.
+from paper_figures import export_smoothing
 
-gz_plot.write_image(
-            os.path.join(path, "gz_all.png"),
-            scale=4
-        )
+iot_narrow, smoothing_gaps, smoothing_checks = export_smoothing(
+    iot_all, reference, path
+)
+export_comparisons(iot_narrow, reference, path, tag="_narrow")
+smoothing_gaps.to_csv(os.path.join(CUR_DIR, "smoothing_gaps.csv"))
+smoothing_checks.to_csv(os.path.join(CUR_DIR, "smoothing_checks.csv"))
+iot_narrow.pctile_table().to_csv(
+    os.path.join(CUR_DIR, "pctile_table_narrow.csv")
+)
+smoothing_gaps.round(3)
+
+# %%
+# Estimator comparison: try the recommended specification beside the
+# current one (paper_figures.RECOMMENDED). Density: double-Pareto
+# log-normal with the upper tail index imposed. Rates: the NARROW bandwidth
+# with a local-quadratic fit. Headline numbers: band-average weights from
+# the integrated formula. Nothing above changes; outputs end in "_rec".
+from paper_figures import RECOMMENDED, export_recommended, export_rebate
+
+iot_rec, rec_tables = export_recommended(iot_all, years, path)
+for name, table in rec_tables.items():
+    table.to_csv(os.path.join(CUR_DIR, f"{name}_rec.csv"))
+
+# Labeled variant only: the 2020 platforms without the one-time 2021
+# recovery rebate that the 2021 simulation year brings in. The main set
+# keeps the platforms as coded.
+no_rebate = {"RRC_c": {2021: 0}}
+iot_2020_no_rebate = iot_user.iot_comparison(
+    policies=[no_rebate, no_rebate],
+    baseline_policies=[
+        [pre_2020_baseline, baseline_2020, biden2020_path],
+        [pre_2020_baseline, trump2020_path],
+    ],
+    labels=["Biden 2020", "Trump 2020"],
+    years=[2021, 2021],
+    data="CPS",
+    income_measure=income_measure,
+    **RECOMMENDED,
+)
+export_rebate(iot_rec, iot_2020_no_rebate, path).to_csv(
+    os.path.join(CUR_DIR, "band_table_rebate_rec.csv")
+)
+rec_tables["band_table"].round(3)
+
+# %%
+# Rates and weights by family type (single adults
+# and couples, each with and without children). Each type gets its own
+# earnings density and rate schedule under paper_figures.RECOMMENDED,
+# because the current density misses the bottom of the subgroup
+# distributions. Each type's weights average one, so the output compares
+# candidates within a type and does not rank the types. Outputs start
+# with "family_".
+from paper_figures import export_family_types
+
+# The checks refit every type under five other child definitions and
+# estimators, which takes several times as long as the main results.
+# Pass checks=False to skip them (family_gap_checks.csv is then not written).
+family_tables = export_family_types(iot_rec, years, path, checks=True)
+for name, table in family_tables.items():
+    table.to_csv(os.path.join(CUR_DIR, f"family_{name}.csv"))
+family_tables["gaps"].round(3)
 
 # %%
 # plots of g(z) for each year/candidate, numerical approach
@@ -276,55 +230,38 @@ gz_plot.update_layout(
     template=template,
 )
 gz_plot.update_traces(
-    line=dict(dash="dot", color="blue"),
-    selector=dict(name="Obama 2015")
+    line=dict(dash="dot", color="blue"), selector=dict(name="Obama 2015")
 )
 gz_plot.update_traces(
-    line=dict(dash="dot", color="red"),
-    selector=dict(name="Romney 2012")
+    line=dict(dash="dot", color="red"), selector=dict(name="Romney 2012")
 )
 gz_plot.update_traces(
-    line=dict(dash="dash", color="blue"),
-    selector=dict(name="Clinton 2016")
+    line=dict(dash="dash", color="blue"), selector=dict(name="Clinton 2016")
 )
 gz_plot.update_traces(
-    line=dict(dash="dash", color="red"),
-    selector=dict(name="Trump 2016")
+    line=dict(dash="dash", color="red"), selector=dict(name="Trump 2016")
 )
 gz_plot.update_traces(
-    line=dict(dash="dashdot", color="blue"),
-    selector=dict(name="Biden 2020")
+    line=dict(dash="dashdot", color="blue"), selector=dict(name="Biden 2020")
 )
 gz_plot.update_traces(
-    line=dict(dash="dashdot", color="red"),
-    selector=dict(name="Trump 2020")
+    line=dict(dash="dashdot", color="red"), selector=dict(name="Trump 2020")
 )
 gz_plot.update_traces(
-    line=dict(dash="solid", color="blue"),
-    selector=dict(name="Harris 2024")
+    line=dict(dash="solid", color="blue"), selector=dict(name="Harris 2024")
 )
 gz_plot.update_traces(
-    line=dict(dash="solid", color="red"),
-    selector=dict(name="Trump 2024")
+    line=dict(dash="solid", color="red"), selector=dict(name="Trump 2024")
 )
 # gz_plot.update_xaxes(range=[0, 850000])
 
-gz_plot.write_image(
-            os.path.join(path, "gz_numerical_all.png"),
-            scale=4
-        )
+gz_plot.write_image(os.path.join(path, "gz_numerical_all.png"), scale=4)
 
 # Make the same plot but stop at 200_000
 gz_plot.update_xaxes(range=[0, 200_000])
-gz_plot.write_image(
-            os.path.join(path, "gz_numerical_all_200k.png"),
-            scale=4
-        )
+gz_plot.write_image(os.path.join(path, "gz_numerical_all_200k.png"), scale=4)
 gz_plot.update_xaxes(range=[0, 100_000])
-gz_plot.write_image(
-            os.path.join(path, "gz_numerical_all_100k.png"),
-            scale=4
-        )
+gz_plot.write_image(os.path.join(path, "gz_numerical_all_100k.png"), scale=4)
 
 # %%
 # plots of g(z) for each year/candidate, numerical approach,
@@ -334,53 +271,40 @@ gz_plot.update_layout(
     template=template,
 )
 gz_plot.update_traces(
-    line=dict(dash="dot", color="blue"),
-    selector=dict(name="Obama 2015")
+    line=dict(dash="dot", color="blue"), selector=dict(name="Obama 2015")
 )
 gz_plot.update_traces(
-    line=dict(dash="dot", color="gray"),
-    selector=dict(name="Romney 2012")
+    line=dict(dash="dot", color="gray"), selector=dict(name="Romney 2012")
 )
 gz_plot.update_traces(
-    line=dict(dash="dash", color="blue"),
-    selector=dict(name="Clinton 2016")
+    line=dict(dash="dash", color="blue"), selector=dict(name="Clinton 2016")
 )
 gz_plot.update_traces(
-    line=dict(dash="dash", color="gray"),
-    selector=dict(name="Trump 2016")
+    line=dict(dash="dash", color="gray"), selector=dict(name="Trump 2016")
 )
 gz_plot.update_traces(
-    line=dict(dash="dashdot", color="blue"),
-    selector=dict(name="Biden 2020")
+    line=dict(dash="dashdot", color="blue"), selector=dict(name="Biden 2020")
 )
 gz_plot.update_traces(
-    line=dict(dash="dashdot", color="gray"),
-    selector=dict(name="Trump 2020")
+    line=dict(dash="dashdot", color="gray"), selector=dict(name="Trump 2020")
 )
 gz_plot.update_traces(
-    line=dict(dash="solid", color="blue"),
-    selector=dict(name="Harris 2024")
+    line=dict(dash="solid", color="blue"), selector=dict(name="Harris 2024")
 )
 gz_plot.update_traces(
-    line=dict(dash="solid", color="gray"),
-    selector=dict(name="Trump 2024")
+    line=dict(dash="solid", color="gray"), selector=dict(name="Trump 2024")
 )
 # gz_plot.update_xaxes(range=[0, 850000])
 
-gz_plot.write_image(
-            os.path.join(path, "gz_numerical_democrats.png"),
-            scale=4
-        )
+gz_plot.write_image(os.path.join(path, "gz_numerical_democrats.png"), scale=4)
 gz_plot.update_xaxes(range=[0, 200_000])
 gz_plot.write_image(
-            os.path.join(path, "gz_numerical_democrats_200k.png"),
-            scale=4
-        )
+    os.path.join(path, "gz_numerical_democrats_200k.png"), scale=4
+)
 gz_plot.update_xaxes(range=[0, 100_000])
 gz_plot.write_image(
-            os.path.join(path, "gz_numerical_democrats_100k.png"),
-            scale=4
-        )
+    os.path.join(path, "gz_numerical_democrats_100k.png"), scale=4
+)
 
 # %%
 # plots of g(z) for each year/candidate, numerical approach
@@ -390,67 +314,53 @@ gz_plot.update_layout(
     template=template,
 )
 gz_plot.update_traces(
-    line=dict(dash="dot", color="gray"),
-    selector=dict(name="Obama 2015")
+    line=dict(dash="dot", color="gray"), selector=dict(name="Obama 2015")
 )
 gz_plot.update_traces(
-    line=dict(dash="dot", color="red"),
-    selector=dict(name="Romney 2012")
+    line=dict(dash="dot", color="red"), selector=dict(name="Romney 2012")
 )
 gz_plot.update_traces(
-    line=dict(dash="dash", color="gray"),
-    selector=dict(name="Clinton 2016")
+    line=dict(dash="dash", color="gray"), selector=dict(name="Clinton 2016")
 )
 gz_plot.update_traces(
-    line=dict(dash="dash", color="red"),
-    selector=dict(name="Trump 2016")
+    line=dict(dash="dash", color="red"), selector=dict(name="Trump 2016")
 )
 gz_plot.update_traces(
-    line=dict(dash="dashdot", color="gray"),
-    selector=dict(name="Biden 2020")
+    line=dict(dash="dashdot", color="gray"), selector=dict(name="Biden 2020")
 )
 gz_plot.update_traces(
-    line=dict(dash="dashdot", color="red"),
-    selector=dict(name="Trump 2020")
+    line=dict(dash="dashdot", color="red"), selector=dict(name="Trump 2020")
 )
 gz_plot.update_traces(
-    line=dict(dash="solid", color="gray"),
-    selector=dict(name="Harris 2024")
+    line=dict(dash="solid", color="gray"), selector=dict(name="Harris 2024")
 )
 gz_plot.update_traces(
-    line=dict(dash="solid", color="red"),
-    selector=dict(name="Trump 2024")
+    line=dict(dash="solid", color="red"), selector=dict(name="Trump 2024")
 )
 # gz_plot.update_xaxes(range=[0, 850000])
 
 gz_plot.write_image(
-            os.path.join(path, "gz_numerical_republicans.png"),
-            scale=4
-        )
+    os.path.join(path, "gz_numerical_republicans.png"), scale=4
+)
 gz_plot.update_xaxes(range=[0, 200_000])
 gz_plot.write_image(
-            os.path.join(path, "gz_numerical_republicans_200k.png"),
-            scale=4
-        )
+    os.path.join(path, "gz_numerical_republicans_200k.png"), scale=4
+)
 gz_plot.update_xaxes(range=[0, 100_000])
 gz_plot.write_image(
-            os.path.join(path, "gz_numerical_republicans_100k.png"),
-            scale=4
-        )
+    os.path.join(path, "gz_numerical_republicans_100k.png"), scale=4
+)
 
 # %%
 # Show how MTRs vs tax base elasticity affecting g(z) for 2 candidates (separate plots,
 # which will be put in a 2 panel figure)
-fig = iot_all.JJZFig4(policy='Biden 2020', upper_bound=1_000_000)
+fig = iot_all.JJZFig4(policy="Biden 2020", upper_bound=1_000_000)
 fig.update_layout(
     template=template,
 )
 # fig.update_xaxes(range=[0, 850000])
 
-fig.write_image(
-            os.path.join(path, "composition_Biden2020_gz_1m.png"),
-            scale=4
-        )
+fig.write_image(os.path.join(path, "composition_Biden2020_gz_1m.png"), scale=4)
 
 # %%
 # Loop over values of epsilon and plot Biden under these alternative values"
@@ -477,9 +387,11 @@ for i, v in enumerate(eps_values):
 # %%
 # plot each g_z
 label_dict = {}
-redVSblue = n_colors('rgb(0, 0, 255)', 'rgb(255, 0, 0)', len(label_list), colortype = 'rgb')
+redVSblue = n_colors(
+    "rgb(0, 0, 255)", "rgb(255, 0, 0)", len(label_list), colortype="rgb"
+)
 for i, v in enumerate(label_list):
-    label_dict["wide_variable_" + str(i)] = str(eps_values[i])#v
+    label_dict["wide_variable_" + str(i)] = str(eps_values[i])  # v
 fig = px.line(
     x=iot_b.iot[0].df().z,
     y=[
@@ -487,32 +399,37 @@ fig = px.line(
         biden_eps_dict[0.3],
         biden_eps_dict[0.4],
         biden_eps_dict[0.5],
-        biden_eps_dict[0.6]
-        ],
+        biden_eps_dict[0.6],
+    ],
     color_discrete_sequence=redVSblue,
-    labels=label_dict)
-fig.for_each_trace(lambda t: t.update(name = label_dict[t.name], legendgroup = label_dict[t.name],
-                                      hovertemplate = t.hovertemplate.replace(t.name, label_dict[t.name])))
+    labels=label_dict,
+)
+fig.for_each_trace(
+    lambda t: t.update(
+        name=label_dict[t.name],
+        legendgroup=label_dict[t.name],
+        hovertemplate=t.hovertemplate.replace(t.name, label_dict[t.name]),
+    )
+)
 fig.update_layout(
     template=template,
     xaxis_title="Wages and Salaries",
     yaxis_title=r"$g_z$",
     legend=dict(
         title="ETI value:",
-        ),
+    ),
 )
 
 # fig.update_xaxes(range=[0, 850000])
-fig.write_image(
-            os.path.join(path, "vary_ETI_Biden2020_gz.png"),
-            scale=4
-        )
+fig.write_image(os.path.join(path, "vary_ETI_Biden2020_gz.png"), scale=4)
 
 # plot each g_z_numerical
 label_dict = {}
-redVSblue = n_colors('rgb(0, 0, 255)', 'rgb(255, 0, 0)', len(label_list), colortype = 'rgb')
+redVSblue = n_colors(
+    "rgb(0, 0, 255)", "rgb(255, 0, 0)", len(label_list), colortype="rgb"
+)
 for i, v in enumerate(label_list):
-    label_dict["wide_variable_" + str(i)] = str(eps_values[i])#v
+    label_dict["wide_variable_" + str(i)] = str(eps_values[i])  # v
 fig = px.line(
     x=iot_b.iot[0].df().z[50:],
     y=[
@@ -520,33 +437,38 @@ fig = px.line(
         biden_eps_dict_numerical[0.3][50:],
         biden_eps_dict_numerical[0.4][50:],
         biden_eps_dict_numerical[0.5][50:],
-        biden_eps_dict_numerical[0.6][50:]
-        ],
+        biden_eps_dict_numerical[0.6][50:],
+    ],
     color_discrete_sequence=redVSblue,
-    labels=label_dict)
-fig.for_each_trace(lambda t: t.update(name = label_dict[t.name], legendgroup = label_dict[t.name],
-                                      hovertemplate = t.hovertemplate.replace(t.name, label_dict[t.name])))
+    labels=label_dict,
+)
+fig.for_each_trace(
+    lambda t: t.update(
+        name=label_dict[t.name],
+        legendgroup=label_dict[t.name],
+        hovertemplate=t.hovertemplate.replace(t.name, label_dict[t.name]),
+    )
+)
 fig.update_layout(
     template=template,
     xaxis_title="Wages and Salaries",
     yaxis_title=r"$g_z$",
     legend=dict(
         title="ETI value:",
-        ),
+    ),
 )
 
 # fig.update_xaxes(range=[0, 850000])
 fig.write_image(
-            os.path.join(path, "vary_ETI_Biden2020_gz_numerical.png"),
-            scale=4
-        )
+    os.path.join(path, "vary_ETI_Biden2020_gz_numerical.png"), scale=4
+)
 
 # %%
 # Redo above with varying epsilon(z) according to some empirical studies
 # Required modification of model
 eti_dict = {
     "eti_values": [0.18, 0.106, 0.567, 1.83, 1.9],
-    "knot_points": [30000, 75000, 250000, 2000000, 10000000]
+    "knot_points": [30000, 75000, 250000, 2000000, 10000000],
 }
 iot_all_vary = iot_user.iot_comparison(
     policies=policies,
@@ -564,17 +486,23 @@ iot_all_vary = iot_user.iot_comparison(
 z_line = np.linspace(1, 1000000, 100000)
 eti_dict = {
     "eti_values": [0.18, 0.106, 0.567, 1.83, 1.9],
-    "knot_points": [30000, 75000, 250000, 2000000, 10000000]
+    "knot_points": [30000, 75000, 250000, 2000000, 10000000],
 }
 eti_spl = UnivariateSpline(
     eti_dict["knot_points"], eti_dict["eti_values"], k=3, s=0
 )
 eti = eti_spl(z_line)
-fig = px.line(x=z_line, y=eti, labels={"x": "Wages and Salaries", "y": r"$\varepsilon$"})
+fig = px.line(
+    x=z_line, y=eti, labels={"x": "Wages and Salaries", "y": r"$\varepsilon$"}
+)
 # add special markers without hoverinfo
 fig.add_traces(
     go.Scatter(
-        x=eti_dict["knot_points"][:-2], y=eti_dict["eti_values"][:-2], mode="markers", name="Gruber and Saez (2002)", hoverinfo="skip"
+        x=eti_dict["knot_points"][:-2],
+        y=eti_dict["eti_values"][:-2],
+        mode="markers",
+        name="Gruber and Saez (2002)",
+        hoverinfo="skip",
     )
 )
 # put legend at bottom
@@ -583,9 +511,9 @@ fig.update_layout(
     template=template,
 )
 fig.write_image(
-            os.path.join(path, "ETI_spline.png"),
-            scale=4,
-        )
+    os.path.join(path, "ETI_spline.png"),
+    scale=4,
+)
 
 # %%
 # plots of g(z) for each year/candidate, numerical approach
@@ -594,48 +522,39 @@ gz_plot.update_layout(
     template=template,
 )
 gz_plot.update_traces(
-    line=dict(dash="dot", color="blue"),
-    selector=dict(name="Obama 2015")
+    line=dict(dash="dot", color="blue"), selector=dict(name="Obama 2015")
 )
 gz_plot.update_traces(
-    line=dict(dash="dot", color="red"),
-    selector=dict(name="Romney 2012")
+    line=dict(dash="dot", color="red"), selector=dict(name="Romney 2012")
 )
 gz_plot.update_traces(
-    line=dict(dash="dash", color="blue"),
-    selector=dict(name="Clinton 2016")
+    line=dict(dash="dash", color="blue"), selector=dict(name="Clinton 2016")
 )
 gz_plot.update_traces(
-    line=dict(dash="dash", color="red"),
-    selector=dict(name="Trump 2016")
+    line=dict(dash="dash", color="red"), selector=dict(name="Trump 2016")
 )
 gz_plot.update_traces(
-    line=dict(dash="dashdot", color="blue"),
-    selector=dict(name="Biden 2020")
+    line=dict(dash="dashdot", color="blue"), selector=dict(name="Biden 2020")
 )
 gz_plot.update_traces(
-    line=dict(dash="dashdot", color="red"),
-    selector=dict(name="Trump 2020")
+    line=dict(dash="dashdot", color="red"), selector=dict(name="Trump 2020")
 )
 gz_plot.update_traces(
-    line=dict(dash="solid", color="blue"),
-    selector=dict(name="Harris 2024")
+    line=dict(dash="solid", color="blue"), selector=dict(name="Harris 2024")
 )
 gz_plot.update_traces(
-    line=dict(dash="solid", color="red"),
-    selector=dict(name="Trump 2024")
+    line=dict(dash="solid", color="red"), selector=dict(name="Trump 2024")
 )
 # gz_plot.update_xaxes(range=[0, 850000])
 
 gz_plot.write_image(
-            os.path.join(path, "gz_numerical_all_vary_eti.png"),
-            scale=4
-        )
+    os.path.join(path, "gz_numerical_all_vary_eti.png"), scale=4
+)
 
 # %%
 eti_dict = {
     "eti_values": [0.18, 0.106, 0.567, 1.83, 1.9],
-    "knot_points": [30000, 75000, 250000, 2000000, 10000000]
+    "knot_points": [30000, 75000, 250000, 2000000, 10000000],
 }
 iot_2023 = iot_user.iot_comparison(
     policies=[{}],
@@ -686,20 +605,31 @@ from iot.inverse_optimal_tax import find_eti
 candidate_pairs = [
     (0, 1, ["Obama 2015", "Romney 2012"], "romney_obama_g_z_numerical.png"),
     (2, 3, ["Clinton 2016", "Trump 2016"], "trump_clinton_g_z_numerical.png"),
-    (4, 5, ["Biden 2020", "Trump 2020"],   "trump_biden_g_z_numerical.png"),
-    (6, 7, ["Harris 2024", "Trump 2024"],  "trump_harris_g_z_numerical.png"),
+    (4, 5, ["Biden 2020", "Trump 2020"], "trump_biden_g_z_numerical.png"),
+    (6, 7, ["Harris 2024", "Trump 2024"], "trump_harris_g_z_numerical.png"),
 ]
 
 for idx1, idx2, candidate_name, filename in candidate_pairs:
     fig = px.line(
         x=iot_all.iot[idx1].df().z[10:],
-        y=[iot_all.iot[idx1].df().g_z_numerical[10:], iot_all.iot[idx2].df().g_z_numerical[10:]],
+        y=[
+            iot_all.iot[idx1].df().g_z_numerical[10:],
+            iot_all.iot[idx2].df().g_z_numerical[10:],
+        ],
         labels={"x": "Wages and Salaries", "y": r"$g_z$"},
     )
     fig.update_layout(template=template, legend=dict(title="Candidate:"))
-    label_dict = {"wide_variable_0": candidate_name[0], "wide_variable_1": candidate_name[1]}
-    fig.for_each_trace(lambda t: t.update(name=label_dict[t.name], legendgroup=label_dict[t.name],
-                                          hovertemplate=t.hovertemplate.replace(t.name, label_dict[t.name])))
+    label_dict = {
+        "wide_variable_0": candidate_name[0],
+        "wide_variable_1": candidate_name[1],
+    }
+    fig.for_each_trace(
+        lambda t: t.update(
+            name=label_dict[t.name],
+            legendgroup=label_dict[t.name],
+            hovertemplate=t.hovertemplate.replace(t.name, label_dict[t.name]),
+        )
+    )
     fig.write_image(os.path.join(path, filename), scale=4)
 
 # %%
@@ -707,7 +637,9 @@ for idx1, idx2, candidate_name, filename in candidate_pairs:
 clinton_gz = iot_all.iot[2].g_z
 
 # (a) boundary at z0 with eps_0 = 0.25
-eti_trump_z0 = find_eti(iot_all.iot[3], g_z=clinton_gz, eti_0=0.25, boundary="z0")
+eti_trump_z0 = find_eti(
+    iot_all.iot[3], g_z=clinton_gz, eti_0=0.25, boundary="z0"
+)
 # (b) transversality condition
 eti_trump_inf = find_eti(iot_all.iot[3], g_z=clinton_gz, boundary="inf")
 
@@ -725,16 +657,26 @@ z = iot_all.iot[3].z
 # images/eti_trump.png) caps the x-axis at 500k, and eti_trump_1m.png
 # extends it to 1M.
 x_lo = 1_000
-for x_hi, fname in [(500_000, "eti_trump.png"), (1_000_000, "eti_trump_1m.png")]:
+for x_hi, fname in [
+    (500_000, "eti_trump.png"),
+    (1_000_000, "eti_trump_1m.png"),
+]:
     fig_trump = go.Figure()
-    fig_trump.add_trace(go.Scatter(
-        x=z, y=eti_trump_z0, mode="lines",
-        name=r"Implied ETI",
-        line=dict(color="blue", width=2.5),
-    ))
+    fig_trump.add_trace(
+        go.Scatter(
+            x=z,
+            y=eti_trump_z0,
+            mode="lines",
+            name=r"Implied ETI",
+            line=dict(color="blue", width=2.5),
+        )
+    )
     fig_trump.add_hline(
-        y=0.25, line_dash="dot", line_color="gray",
-        annotation_text="ε = 0.25", annotation_position="bottom right",
+        y=0.25,
+        line_dash="dot",
+        line_color="gray",
+        annotation_text="ε = 0.25",
+        annotation_position="bottom right",
     )
 
     # Size the y-axis to the data actually shown (plus the reference line)
@@ -759,19 +701,30 @@ fig_trump.show()
 # images/eti_trump_compare_bc.png) — keeps BOTH boundary conditions,
 # since that figure's whole purpose is to compare the two solutions. ---
 fig_trump_compare = go.Figure()
-fig_trump_compare.add_trace(go.Scatter(
-    x=z, y=eti_trump_z0, mode="lines",
-    name=r"ETI_0 = 0.25",
-    line=dict(color="blue", width=2),
-))
-fig_trump_compare.add_trace(go.Scatter(
-    x=z, y=eti_trump_inf, mode="lines",
-    name="Transversality",
-    line=dict(color="red", width=2, dash="dash"),
-))
+fig_trump_compare.add_trace(
+    go.Scatter(
+        x=z,
+        y=eti_trump_z0,
+        mode="lines",
+        name=r"ETI_0 = 0.25",
+        line=dict(color="blue", width=2),
+    )
+)
+fig_trump_compare.add_trace(
+    go.Scatter(
+        x=z,
+        y=eti_trump_inf,
+        mode="lines",
+        name="Transversality",
+        line=dict(color="red", width=2, dash="dash"),
+    )
+)
 fig_trump_compare.add_hline(
-    y=0.25, line_dash="dot", line_color="gray",
-    annotation_text="ε = 0.25", annotation_position="top left",
+    y=0.25,
+    line_dash="dot",
+    line_color="gray",
+    annotation_text="ε = 0.25",
+    annotation_position="top left",
 )
 fig_trump_compare.update_layout(
     template=template,
@@ -787,62 +740,25 @@ fig_trump_compare.write_image(
 fig_trump_compare.show()
 
 # %%
-# fig:eti_utilitarian — All candidates, g_z = 1, back out ETI
-utilitarian_gz = np.ones_like(iot_all.iot[0].g_z)
+# Beliefs under utility-based weights: the elasticity each platform
+# requires if its weights are those of a planner adding up log utilities
+# (an extra dollar is worth twice as much to a tax unit consuming half as
+# much), against the range supported by the evidence. Equal weights
+# (g = 1) are kept as the reference: they require an elasticity of exactly
+# zero wherever the marginal rate is not zero.
+#
+# This uses the optimality condition integrated from the top
+# (boundary="inf") with the mass above the income grid included. The
+# earlier version imposed eps(z_min) = 0.25 (boundary="z0"), and its tiny
+# positive values under g = 1 came from that starting value alone, so
+# eti_utilitarian.png is no longer written. Outputs start with
+# "eti_log_utility"; those ending in "_rec" use paper_figures.RECOMMENDED.
+from paper_figures import export_beliefs
 
-style_map = {
-    "Obama 2015":   dict(color="blue",  dash="dot"),
-    "Romney 2012":  dict(color="red",   dash="dot"),
-    "Clinton 2016": dict(color="blue",  dash="dash"),
-    "Trump 2016":   dict(color="red",   dash="dash"),
-    "Biden 2020":   dict(color="blue",  dash="dashdot"),
-    "Trump 2020":   dict(color="red",   dash="dashdot"),
-    "Harris 2024":  dict(color="blue",  dash="solid"),
-    "Trump 2024":   dict(color="red",   dash="solid"),
-}
-
-# --- Single-curve-set utilitarian figure (fig:eti_utilitarian,
-# images/eti_utilitarian.png) ---
-# Use the SAME boundary condition adopted for the main Trump figure: the
-# initial condition at eps_0 = 0.25 (boundary="z0"). The transversality
-# solution fails the "lower MTRs => higher implied ETI" benchmark (see
-# fig:eti_trump_compare), so we do not plot it here. One boundary
-# condition only, all candidates.
-fig_util = go.Figure()
-x_lo, x_hi = 1_000, 500_000
-eti_util_all = []
-for i, label in enumerate(labels):
-    eti_util = find_eti(iot_all.iot[i], g_z=utilitarian_gz, eti_0=0.25, boundary="z0")
-    eti_util_all.append(eti_util)
-    sty = style_map.get(label, dict(color="black", dash="solid"))
-    fig_util.add_trace(go.Scatter(
-        x=iot_all.iot[i].z, y=eti_util, mode="lines",
-        name=label,
-        line=dict(color=sty["color"], dash=sty["dash"], width=2),
-    ))
-
-# The y-axis is sized to the data (plus a small pad) instead of a fixed
-# +/-0.5 window. The x-axis uses the same linear scale and range as the
-# other ETI figures (e.g. fig:eti_trump_compare) for consistency.
-z_ref = iot_all.iot[0].z
-x_mask = (z_ref >= x_lo) & (z_ref <= x_hi)
-y_vals = np.concatenate([y[x_mask] for y in eti_util_all])
-y_pad = 0.1 * (y_vals.max() - y_vals.min())
-y_range = [y_vals.min() - y_pad, y_vals.max() + y_pad]
-
-fig_util.update_layout(
-    template=template,
-    xaxis_title="Income",
-    yaxis_title=r"$\text{Implied } \varepsilon(z)$",
-    legend=dict(title="Candidate"),
-    # Force plain/scientific tick labels rather than plotly's default
-    # SI-prefix notation (e.g. "400µ"), which reads poorly in a paper
-    # figure when the visible range happens to be small.
-    yaxis=dict(range=y_range, exponentformat="power"),
-    xaxis=dict(range=[x_lo, x_hi]),
-)
-fig_util.write_image(os.path.join(path, "eti_utilitarian.png"), scale=4)
-fig_util.show()
+belief_tables = export_beliefs(iot_all, reference, iot_rec, years, path)
+for name, table in belief_tables.items():
+    table.to_csv(os.path.join(CUR_DIR, f"eti_{name}.csv"))
+belief_tables["log_utility"].round(2)
 
 # %%
 iot_all.pctile_table()
